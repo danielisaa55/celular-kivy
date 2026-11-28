@@ -8,6 +8,20 @@ Python 3 y Kivy (probado en Windows con Python 3.13 y Kivy 2.3.2). Sin más depe
 
     pip install kivy
 
+## Instalar como librería y ver en vivo
+
+En cualquier PC con Python:
+
+    pip install https://github.com/danielisaa55/celular-kivy/archive/refs/heads/main.zip
+
+En la carpeta de tu proyecto:
+
+    celular --preparar          # una vez: autoguardado y configuración de VS Code
+    celular mi_app.py --vivo    # ventana del celular junto al editor
+
+Escribe en tu código y el celular se actualiza solo. Si el código tiene un error, se queda la última versión que funcionó y el error sale en la terminal.
+Si `celular` no se reconoce como comando, usa `python -m celular`.
+
 ## Abrirlo en cualquier PC (Windows)
 
 1. Instala [Python](https://www.python.org/downloads/) (marca *Add python.exe to PATH*).

@@ -2,6 +2,11 @@
 
 Abre tu app dentro de un teléfono dibujado, sin modificar ninguno de tus archivos.
 
+Instalado como librería (pip), abre la ventana del celular junto a tu editor y
+la actualiza cada vez que se guarda el código:
+    celular mi_app.py --vivo
+    celular --preparar                         (configura VS Code en esta carpeta)
+
 Forma fácil (sin terminal): pon estas líneas ANTES de cualquier import de Kivy
 en tu app y córrela con el botón ▶ de VS Code:
 
@@ -28,6 +33,7 @@ import os
 import runpy
 import subprocess
 import sys
+import tempfile
 import time
 
 # Medidas de cada modelo, en dp
@@ -49,7 +55,7 @@ _ENTORNO_ORIGINAL = dict(os.environ)
 _estado = {"opciones": None, "medidas": None, "enganchado": False, "desde_terminal": False}
 
 # Carpetas que la recarga automática no vigila
-CARPETAS_IGNORADAS = {".venv", "venv", "__pycache__", ".git"}
+CARPETAS_IGNORADAS = {".venv", "venv", "__pycache__", ".git", "site-packages", "node_modules"}
 
 
 # ---------------------------------------------------------------------------
@@ -59,19 +65,23 @@ CARPETAS_IGNORADAS = {".venv", "venv", "__pycache__", ".git"}
 def leer_argumentos(argumentos):
     """Separa las opciones de celular.py de las que son para la app."""
     parser = argparse.ArgumentParser(
-        prog="celular.py",
+        prog="celular",
         description="Abre tu app de Kivy dentro de un celular virtual.",
-        usage="python celular.py [script.py] [opciones] [argumentos de tu app]",
+        usage="celular [script.py] [opciones] [argumentos de tu app]",
         allow_abbrev=False,  # para no "robarle" argumentos parecidos a la app
     )
     parser.add_argument("--modelo", choices=sorted(MODELOS), default="android")
-    parser.add_argument("--escala", type=float, default=1.0, help="pixeles por cada dp")
+    parser.add_argument("--escala", type=float, help="pixeles por cada dp")
     parser.add_argument("--horizontal", action="store_true")
     parser.add_argument("--sin-barras", action="store_true")
-    parser.add_argument("--recargar", action="store_true")
+    parser.add_argument("--recargar", action="store_true", help="recargar al guardar")
+    parser.add_argument("--vivo", action="store_true",
+                        help="ventana al lado del editor, siempre visible y con recarga")
+    parser.add_argument("--preparar", action="store_true",
+                        help="configurar VS Code en la carpeta actual")
     opciones, sobrantes = parser.parse_known_args(argumentos)
 
-    if not 0.2 <= opciones.escala <= 4:
+    if opciones.escala is not None and not 0.2 <= opciones.escala <= 4:
         parser.error("--escala debe estar entre 0.2 y 4")
 
     # El script es el primer argumento libre, si termina en .py
@@ -167,23 +177,95 @@ def leer_bateria():
     return porcentaje if porcentaje <= 100 else 100  # 255 = desconocido
 
 
+def area_de_trabajo():
+    """(izquierda, arriba, derecha, abajo) del escritorio sin la barra de tareas."""
+    if sys.platform != "win32":
+        return None
+    import ctypes
+    from ctypes import wintypes
+
+    ctypes.windll.user32.SetProcessDPIAware()  # medidas en pixeles reales
+    area = wintypes.RECT()
+    SPI_GETWORKAREA = 0x0030
+    if not ctypes.windll.user32.SystemParametersInfoW(SPI_GETWORKAREA, 0, ctypes.byref(area), 0):
+        return None
+    return area.left, area.top, area.right, area.bottom
+
+
+def factor_para_caber(medidas):
+    """Cuánto cabe la ventana en el monitor (menor que 1 = no cabe)."""
+    area = area_de_trabajo()
+    if area is None:
+        return 1.0
+    disponible_w = area[2] - area[0]
+    disponible_h = area[3] - area[1] - 32  # 32 px aprox. de barra de título
+    return min(disponible_w / medidas["ventana_w"], disponible_h / medidas["ventana_h"])
+
+
+def escala_para_caber(opciones):
+    """La escala más grande (hasta 1.0) con la que el celular cabe en pantalla."""
+    prueba = argparse.Namespace(**vars(opciones))
+    prueba.escala = 1.0
+    while prueba.escala > 0.2 and factor_para_caber(calcular_medidas(prueba)) < 1:
+        prueba.escala = round(prueba.escala - 0.05, 2)
+    return prueba.escala
+
+
 def avisar_si_no_cabe(medidas, escala):
     """Sugiere una escala menor si la ventana es más grande que el monitor."""
+    factor = factor_para_caber(medidas)
+    if factor < 1:
+        sugerida = math.floor(escala * factor * 20) / 20
+        print(f"[celular] La ventana no cabe en tu monitor. Prueba con --escala {sugerida:.2f}")
+
+
+def posicion_inicial(medidas, vivo):
+    """Donde estaba la ventana antes de recargar o, en modo vivo, a la derecha."""
+    archivo = os.environ.get("CELULAR_ARCHIVO_POS")
+    if archivo:
+        try:
+            with open(archivo, encoding="utf-8") as f:
+                izquierda, arriba = f.read().split(",")
+            return int(izquierda), int(arriba)
+        except (OSError, ValueError):
+            pass  # todavía no se ha guardado ninguna posición
+    area = area_de_trabajo() if vivo else None
+    if area is None:
+        return None
+    return max(area[0], area[2] - medidas["ventana_w"] - 8), area[1] + 32
+
+
+def ventana_con_foco():
+    """Identificador de la ventana que tiene el teclado (solo Windows)."""
     if sys.platform != "win32":
+        return 0
+    import ctypes
+
+    obtener = ctypes.windll.user32.GetForegroundWindow
+    obtener.restype = ctypes.c_void_p
+    return obtener() or 0
+
+
+def devolver_foco(anterior):
+    """Si al recargar esta ventana tomó el teclado, se lo regresa al editor."""
+    if sys.platform != "win32" or not anterior or anterior == "0":
         return
     import ctypes
     from ctypes import wintypes
 
-    area = wintypes.RECT()
-    SPI_GETWORKAREA = 0x0030  # área del escritorio sin la barra de tareas
-    if not ctypes.windll.user32.SystemParametersInfoW(SPI_GETWORKAREA, 0, ctypes.byref(area), 0):
-        return
-    disponible_w = area.right - area.left
-    disponible_h = area.bottom - area.top - 32  # 32 px aprox. de barra de título
-    factor = min(disponible_w / medidas["ventana_w"], disponible_h / medidas["ventana_h"])
-    if factor < 1:
-        sugerida = math.floor(escala * factor * 20) / 20
-        print(f"[celular] La ventana no cabe en tu monitor. Prueba con --escala {sugerida:.2f}")
+    user32 = ctypes.windll.user32
+    duenio = wintypes.DWORD()
+    user32.GetWindowThreadProcessId(ctypes.c_void_p(ventana_con_foco()), ctypes.byref(duenio))
+    if duenio.value == os.getpid():
+        user32.SetForegroundWindow(ctypes.c_void_p(int(anterior)))
+
+
+def escribir_archivo(ruta, texto):
+    try:
+        with open(ruta, "w", encoding="utf-8") as f:
+            f.write(texto)
+    except OSError:
+        pass  # el supervisor ya se cerró
 
 
 # ---------------------------------------------------------------------------
@@ -454,6 +536,8 @@ def crear_clase_marco():
 
 def configurar_kivy(opciones):
     """Densidad y ventana. Conviene llamarla ANTES de importar Kivy."""
+    if opciones.escala is None:
+        opciones.escala = escala_para_caber(opciones) if opciones.vivo else 1.0
     medidas = calcular_medidas(opciones)
 
     # 1. Densidad real: dp(1) = escala pixeles
@@ -468,6 +552,12 @@ def configurar_kivy(opciones):
     Config.set("graphics", "resizable", "0")
     Config.set("graphics", "fullscreen", "0")
     Config.set("input", "mouse", "mouse,multitouch_on_demand")
+
+    posicion = posicion_inicial(medidas, opciones.vivo)
+    if posicion is not None:
+        Config.set("graphics", "position", "custom")
+        Config.set("graphics", "left", str(posicion[0]))
+        Config.set("graphics", "top", str(posicion[1]))
 
     # Si Kivy ya había cargado las medidas, se corrigen aquí
     if "kivy.metrics" in sys.modules:
@@ -523,6 +613,25 @@ def enganchar_arranque():
 
         ventana.set_title(f"{app.get_application_name()} — 📱 {opciones.modelo}")
 
+        if opciones.vivo:
+            ventana.always_on_top = True  # que el editor no la tape
+
+        # Avisos para el supervisor de la recarga
+        from kivy.clock import Clock
+
+        listo = os.environ.get("CELULAR_LISTO")
+        if listo:
+            def avisar_listo(*_):
+                devolver_foco(os.environ.get("CELULAR_FOCO"))
+                escribir_archivo(listo, "ok")
+
+            Clock.schedule_once(avisar_listo, 0.4)
+        archivo_pos = os.environ.get("CELULAR_ARCHIVO_POS")
+        if archivo_pos:
+            Clock.schedule_interval(
+                lambda *_: escribir_archivo(archivo_pos, f"{ventana.left},{ventana.top}"), 0.5
+            )
+
     App._run_prepare = preparar_en_celular
 
 
@@ -561,7 +670,12 @@ def tomar_foto_archivos(carpetas):
     for carpeta in carpetas:
         for actual, subcarpetas, archivos in os.walk(carpeta):
             # Modificar la lista en su lugar evita entrar en esas carpetas
-            subcarpetas[:] = [s for s in subcarpetas if s not in CARPETAS_IGNORADAS]
+            subcarpetas[:] = [
+                s for s in subcarpetas
+                if s not in CARPETAS_IGNORADAS
+                and not s.startswith(".")
+                and not os.path.isfile(os.path.join(actual, s, "pyvenv.cfg"))  # entornos virtuales
+            ]
             for nombre in archivos:
                 if nombre.lower().endswith((".py", ".kv")):
                     ruta = os.path.join(actual, nombre)
@@ -584,39 +698,132 @@ def cerrar_proceso(proceso):
         proceso.wait()
 
 
-def supervisar(comando, ruta_script, entorno=None):
-    """Lanza la app como subproceso y la reinicia cuando cambia el código."""
-    proyecto = os.path.dirname(os.path.abspath(__file__))
-    carpetas = [proyecto]
-    carpeta_app = os.path.dirname(ruta_script)
-    # Si la app está fuera del proyecto, también se vigila su carpeta
-    if not os.path.normcase(carpeta_app + os.sep).startswith(os.path.normcase(proyecto + os.sep)):
-        carpetas.append(carpeta_app)
+def revisar_sintaxis(rutas):
+    """Devuelve el primer error de sintaxis de los .py dados, o None."""
+    for ruta in rutas:
+        if not ruta.lower().endswith(".py"):
+            continue
+        try:
+            with open(ruta, "rb") as f:
+                compile(f.read(), ruta, "exec")
+        except (SyntaxError, ValueError) as error:
+            linea = getattr(error, "lineno", "?")
+            mensaje = getattr(error, "msg", error)
+            return f"{os.path.basename(ruta)}, línea {linea}: {mensaje}"
+        except OSError:
+            pass
+    return None
 
+
+def supervisar(comando, ruta_script, entorno=None):
+    """Lanza la app como subproceso y la actualiza cuando cambia el código.
+
+    La ventana anterior se queda en pantalla hasta que la nueva está lista. Si el
+    código nuevo tiene errores, se sigue viendo la última versión que funcionó.
+    """
+    carpetas = [os.path.dirname(ruta_script)]
     print("[celular] Recarga automática activada. Ctrl+C para salir.", flush=True)
-    proceso = None
-    try:
-        while True:
+
+    with tempfile.TemporaryDirectory(prefix="celular_") as temporal:
+        base = dict(os.environ if entorno is None else entorno)
+        base["CELULAR_HIJO"] = "1"  # el subproceso no debe supervisarse a sí mismo
+        base["CELULAR_ARCHIVO_POS"] = os.path.join(temporal, "posicion.txt")
+        lanzamientos = 0
+        actual = None  # la ventana que se está viendo
+        nuevo = None   # la que está arrancando
+        senal = ""     # archivo que crea la nueva cuando está lista
+
+        def lanzar():
+            nonlocal lanzamientos
+            lanzamientos += 1
+            archivo = os.path.join(temporal, f"listo{lanzamientos}")
+            variables = dict(base, CELULAR_LISTO=archivo)
+            if lanzamientos > 1:
+                # Al recargar, la ventana no le quita el teclado al editor
+                variables["SDL_WINDOW_NO_ACTIVATION_WHEN_SHOWN"] = "1"
+                variables["CELULAR_FOCO"] = str(ventana_con_foco())
+            return subprocess.Popen(comando, env=variables), archivo
+
+        try:
             foto = tomar_foto_archivos(carpetas)
-            proceso = subprocess.Popen(comando, env=entorno)
-            avisado = False
-            # Esperar hasta que algo cambie
-            while tomar_foto_archivos(carpetas) == foto:
-                codigo = proceso.poll()
-                if codigo is not None and not avisado:
-                    if codigo == 0:
-                        print("[celular] La app se cerró.", flush=True)
-                    else:
-                        print(f"[celular] La app tronó (código {codigo}). Revisa el error de arriba.", flush=True)
-                    print("[celular] Esperando el siguiente guardado...", flush=True)
-                    avisado = True
-                time.sleep(0.5)
-            print("[celular] Cambio detectado, reiniciando...", flush=True)
-            cerrar_proceso(proceso)
-    except KeyboardInterrupt:
-        print("\n[celular] Cerrando...", flush=True)
-    finally:
-        cerrar_proceso(proceso)
+            nuevo, senal = lanzar()
+            while True:
+                time.sleep(0.25)
+
+                if nuevo is not None:
+                    if os.path.exists(senal):  # lista: se cierra la anterior
+                        cerrar_proceso(actual)
+                        actual, nuevo = nuevo, None
+                    elif nuevo.poll() is not None:
+                        if nuevo.returncode == 0:
+                            print("[celular] La app se cerró.", flush=True)
+                        else:
+                            print(f"[celular] La app tronó (código {nuevo.returncode}). "
+                                  "Revisa el error de arriba.", flush=True)
+                        print("[celular] Esperando el siguiente guardado...", flush=True)
+                        nuevo = None
+
+                if actual is not None and actual.poll() is not None:
+                    print("[celular] La app se cerró. Esperando el siguiente guardado...", flush=True)
+                    actual = None
+
+                ahora = tomar_foto_archivos(carpetas)
+                if ahora == foto:
+                    continue
+                cambiados = [r for r in ahora if ahora[r] != foto.get(r)]
+                foto = ahora
+                error = revisar_sintaxis(cambiados)
+                if error:
+                    print(f"[celular] Aún no se actualiza: {error}", flush=True)
+                    continue
+                print("[celular] Cambio detectado, actualizando...", flush=True)
+                cerrar_proceso(nuevo)
+                nuevo, senal = lanzar()
+        except KeyboardInterrupt:
+            print("\n[celular] Cerrando...", flush=True)
+        finally:
+            cerrar_proceso(nuevo)
+            cerrar_proceso(actual)
+
+
+# ---------------------------------------------------------------------------
+# Configuración de VS Code (celular --preparar)
+# ---------------------------------------------------------------------------
+
+AJUSTES_VSCODE = """{
+    "files.autoSave": "afterDelay",
+    "files.autoSaveDelay": 700
+}
+"""
+
+LANZADOR_VSCODE = """{
+    "version": "0.2.0",
+    "configurations": [
+        {
+            "name": "📱 Vista en vivo",
+            "type": "debugpy",
+            "request": "launch",
+            "module": "celular",
+            "args": ["${file}", "--vivo"],
+            "cwd": "${workspaceFolder}",
+            "console": "integratedTerminal"
+        }
+    ]
+}
+"""
+
+
+def preparar_vscode():
+    """Crea .vscode/ con autoguardado y la vista en vivo, sin pisar archivos."""
+    os.makedirs(".vscode", exist_ok=True)
+    for nombre, contenido in (("settings.json", AJUSTES_VSCODE), ("launch.json", LANZADOR_VSCODE)):
+        ruta = os.path.join(".vscode", nombre)
+        if os.path.exists(ruta):
+            print(f"[celular] {ruta} ya existe y no se modificó. Agrega a mano:\n{contenido}")
+        else:
+            with open(ruta, "w", encoding="utf-8") as f:
+                f.write(contenido)
+            print(f"[celular] Creado {ruta}")
 
 
 # ---------------------------------------------------------------------------
@@ -628,7 +835,8 @@ def en_telefono_real():
     return "ANDROID_ARGUMENT" in os.environ or sys.platform == "ios"
 
 
-def usar(modelo="android", escala=1.0, horizontal=False, sin_barras=False, recargar=False):
+def usar(modelo="android", escala=None, horizontal=False, sin_barras=False,
+         recargar=False, vivo=False):
     """Cambia las opciones del celular. Llamar justo después de "import celular".
 
     Si la app se abrió con "python celular.py ...", mandan las opciones de la
@@ -638,18 +846,16 @@ def usar(modelo="android", escala=1.0, horizontal=False, sin_barras=False, recar
         return
     if modelo not in MODELOS:
         raise ValueError(f"Modelo desconocido: {modelo!r}. Usa uno de: {', '.join(sorted(MODELOS))}")
-    if not 0.2 <= escala <= 4:
+    if escala is not None and not 0.2 <= escala <= 4:
         raise ValueError("La escala debe estar entre 0.2 y 4")
 
-    # El subproceso lleva CELULAR_HIJO para no volver a supervisarse
-    if recargar and os.environ.get("CELULAR_HIJO") != "1":
+    if (recargar or vivo) and os.environ.get("CELULAR_HIJO") != "1":
         ruta = os.path.abspath(_ARGUMENTOS_ORIGINALES[0])
-        entorno = dict(_ENTORNO_ORIGINAL, CELULAR_HIJO="1")
-        supervisar([sys.executable, ruta] + _ARGUMENTOS_ORIGINALES[1:], ruta, entorno)
+        supervisar([sys.executable, ruta] + _ARGUMENTOS_ORIGINALES[1:], ruta, _ENTORNO_ORIGINAL)
         sys.exit(0)
 
     opciones = argparse.Namespace(
-        modelo=modelo, escala=escala, horizontal=horizontal, sin_barras=sin_barras
+        modelo=modelo, escala=escala, horizontal=horizontal, sin_barras=sin_barras, vivo=vivo
     )
     configurar_kivy(opciones)
     enganchar_arranque()
@@ -663,19 +869,26 @@ def main():
 
     argumentos = sys.argv[1:]
     opciones, script, sobrantes = leer_argumentos(argumentos)
+    if opciones.preparar:
+        preparar_vscode()
+        return
     ruta_script = buscar_script(script)
 
-    if opciones.recargar:
-        comando = [sys.executable, os.path.abspath(__file__)]
-        comando += [a for a in argumentos if a != "--recargar"]
-        supervisar(comando, ruta_script)
+    if (opciones.recargar or opciones.vivo) and os.environ.get("CELULAR_HIJO") != "1":
+        supervisar([sys.executable, os.path.abspath(__file__)] + argumentos, ruta_script)
     else:
         ejecutar_app(opciones, ruta_script, sobrantes)
 
 
+def abierto_como_comando():
+    """True si se ejecutó el comando "celular" que instala pip."""
+    nombre = os.path.basename(sys.argv[0] if sys.argv else "").lower()
+    return os.path.splitext(nombre)[0] in ("celular", "celular-script") and not nombre.endswith(".pyc")
+
+
 if __name__ == "__main__":
     main()
-elif not en_telefono_real():
+elif not abierto_como_comando() and not en_telefono_real():
     # Alguien hizo "import celular": se activa con las opciones por defecto
     if "kivy.core.window" in sys.modules:
         print('[celular] Pon "import celular" ANTES de los imports de Kivy.')

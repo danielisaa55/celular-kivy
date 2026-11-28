@@ -7,6 +7,20 @@ description: Prueba apps de Kivy en la PC dentro de un celular virtual (Android 
 
 `celular.py` (junto a este archivo) abre una app de Kivy dentro de un teléfono dibujado, sin modificarla.
 
+## Instalar como librería y ver en vivo
+
+En cualquier PC con Python:
+
+    pip install https://github.com/danielisaa55/celular-kivy/archive/refs/heads/main.zip
+
+En la carpeta de tu proyecto:
+
+    celular --preparar          # una vez: autoguardado y configuración de VS Code
+    celular mi_app.py --vivo    # ventana del celular junto al editor
+
+Escribe en tu código y el celular se actualiza solo. Si el código tiene un error, se queda la última versión que funcionó y el error sale en la terminal.
+Si `celular` no se reconoce como comando, usa `python -m celular`.
+
 ## Forma fácil: `import celular`
 
 Copia `celular.py` junto a tu app, agrega estas líneas **antes de cualquier import de Kivy** y córrela con el botón ▶:

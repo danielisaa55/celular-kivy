@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "celular-kivy"
+version = "1.1.0"
+description = "Celular virtual para probar apps de Kivy en la PC, con vista en vivo"
+readme = "README.md"
+requires-python = ">=3.8"
+dependencies = ["kivy>=2.3"]
+
+[project.scripts]
+celular = "celular:main"
+
+[tool.setuptools]
+py-modules = ["celular"]
