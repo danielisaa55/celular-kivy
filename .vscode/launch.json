@@ -1,0 +1,14 @@
+{
+    "version": "0.2.0",
+    "configurations": [
+        {
+            "name": "▶ Ejecutar archivo en el celular",
+            "type": "debugpy",
+            "request": "launch",
+            "program": "${workspaceFolder}/celular.py",
+            "args": ["${file}"],
+            "cwd": "${workspaceFolder}",
+            "console": "integratedTerminal"
+        }
+    ]
+}

@@ -8,6 +8,16 @@ Python 3 y Kivy (probado en Windows con Python 3.13 y Kivy 2.3.2). Sin más depe
 
     pip install kivy
 
+## Abrirlo en cualquier PC (Windows)
+
+1. Instala [Python](https://www.python.org/downloads/) (marca *Add python.exe to PATH*).
+2. En este repositorio pulsa **Code → Download ZIP** y descomprime la carpeta.
+3. Haz doble clic en `ejecutar.bat`. La primera vez instala Kivy (necesita internet).
+
+Para abrir tu app, arrastra tu archivo `.py` sobre `ejecutar.bat`.
+
+En VS Code: abre la carpeta, instala la extensión **Python** y presiona **F5** con tu archivo abierto.
+
 ## Forma fácil: `import celular`
 
 Copia `celular.py` junto a tu app, agrega estas líneas **antes de cualquier import de Kivy** y córrela con el botón ▶:
