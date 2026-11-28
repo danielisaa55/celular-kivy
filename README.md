@@ -8,7 +8,20 @@ Python 3 y Kivy (probado en Windows con Python 3.13 y Kivy 2.3.2). Sin más depe
 
     pip install kivy
 
-## Uso
+## Forma fácil: `import celular`
+
+Copia `celular.py` junto a tu app, agrega estas líneas **antes de cualquier import de Kivy** y córrela con el botón ▶:
+
+```python
+import celular
+celular.usar(modelo="iphone", escala=0.9, recargar=True)  # opcional
+
+from kivy.app import App
+```
+
+`usar()` acepta `modelo`, `escala`, `horizontal`, `sin_barras` y `recargar`. En un Android o iOS real no hace nada.
+
+## Uso por terminal
 
     python celular.py demo_celular.py
     python celular.py main.py --modelo iphone

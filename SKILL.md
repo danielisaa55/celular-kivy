@@ -7,7 +7,20 @@ description: Prueba apps de Kivy en la PC dentro de un celular virtual (Android 
 
 `celular.py` (junto a este archivo) abre una app de Kivy dentro de un teléfono dibujado, sin modificarla.
 
-## Cómo usarlo
+## Forma fácil: `import celular`
+
+Copia `celular.py` junto a tu app, agrega estas líneas **antes de cualquier import de Kivy** y córrela con el botón ▶:
+
+```python
+import celular
+celular.usar(modelo="iphone", escala=0.9, recargar=True)  # opcional
+
+from kivy.app import App
+```
+
+`usar()` acepta `modelo`, `escala`, `horizontal`, `sin_barras` y `recargar`. En un Android o iOS real no hace nada.
+
+## Cómo usarlo por terminal
 
 Desde la carpeta del proyecto, con el Python que tiene Kivy instalado:
 

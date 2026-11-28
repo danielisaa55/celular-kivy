@@ -2,7 +2,13 @@
 
 Abre tu app dentro de un teléfono dibujado, sin modificar ninguno de tus archivos.
 
-Uso:
+Forma fácil (sin terminal): pon estas líneas ANTES de cualquier import de Kivy
+en tu app y córrela con el botón ▶ de VS Code:
+
+    import celular
+    celular.usar(modelo="iphone", escala=0.9, recargar=True)  # opcional
+
+Por terminal, sin tocar tu app:
     python celular.py                          (usa main.py y el modelo android)
     python celular.py main.py --modelo iphone
     python celular.py main.py --escala 0.8     (si no cabe en el monitor)
@@ -34,6 +40,13 @@ MODELOS = {
 
 BISEL = 10    # grosor mínimo del marco alrededor de la pantalla (dp)
 MARGEN = 24   # espacio gris alrededor del teléfono (dp)
+
+# Copias tomadas antes de que Kivy toque los argumentos o el entorno
+_ARGUMENTOS_ORIGINALES = list(sys.argv)
+_ENTORNO_ORIGINAL = dict(os.environ)
+
+# Estado compartido entre la configuración y el arranque
+_estado = {"opciones": None, "medidas": None, "enganchado": False, "desde_terminal": False}
 
 # Carpetas que la recarga automática no vigila
 CARPETAS_IGNORADAS = {".venv", "venv", "__pycache__", ".git"}
@@ -439,23 +452,13 @@ def crear_clase_marco():
 # Arranque de la app dentro del celular
 # ---------------------------------------------------------------------------
 
-def ejecutar_app(opciones, ruta_script, sobrantes):
-    """Configura Kivy, engancha el arranque y corre el script del usuario."""
+def configurar_kivy(opciones):
+    """Densidad y ventana. Conviene llamarla ANTES de importar Kivy."""
     medidas = calcular_medidas(opciones)
 
-    # 1. Densidad real: dp(1) = escala pixeles. Va ANTES de importar Kivy.
+    # 1. Densidad real: dp(1) = escala pixeles
     os.environ["KIVY_METRICS_DENSITY"] = str(opciones.escala)
     os.environ["KIVY_DPI"] = str(160 * opciones.escala)
-    # Evita que Kivy interprete los argumentos que son para la app
-    os.environ["KIVY_NO_ARGS"] = "1"
-
-    # 2. La app ve su propio nombre y sus propios argumentos
-    sys.argv = [ruta_script] + sobrantes
-
-    # La carpeta de la app debe estar lista antes de importar Kivy
-    carpeta = os.path.dirname(ruta_script)
-    os.chdir(carpeta)
-    sys.path.insert(0, carpeta)
 
     # 3. Configuración de la ventana
     from kivy.config import Config
@@ -466,7 +469,22 @@ def ejecutar_app(opciones, ruta_script, sobrantes):
     Config.set("graphics", "fullscreen", "0")
     Config.set("input", "mouse", "mouse,multitouch_on_demand")
 
-    avisar_si_no_cabe(medidas, opciones.escala)
+    # Si Kivy ya había cargado las medidas, se corrigen aquí
+    if "kivy.metrics" in sys.modules:
+        from kivy.metrics import Metrics
+
+        Metrics.density = opciones.escala
+        Metrics.dpi = 160 * opciones.escala
+
+    _estado["opciones"] = opciones
+    _estado["medidas"] = medidas
+
+
+def enganchar_arranque():
+    """Reemplaza App._run_prepare para meter la app dentro del celular."""
+    if _estado["enganchado"]:
+        return
+    _estado["enganchado"] = True
 
     # 4. Enganche del arranque
     from kivy.app import App
@@ -483,6 +501,8 @@ def ejecutar_app(opciones, ruta_script, sobrantes):
         if ventana is None:
             return
 
+        opciones, medidas = _estado["opciones"], _estado["medidas"]
+        avisar_si_no_cabe(medidas, opciones.escala)
         MarcoCelular = crear_clase_marco()
 
         raiz = app.root
@@ -504,6 +524,28 @@ def ejecutar_app(opciones, ruta_script, sobrantes):
         ventana.set_title(f"{app.get_application_name()} — 📱 {opciones.modelo}")
 
     App._run_prepare = preparar_en_celular
+
+
+def ejecutar_app(opciones, ruta_script, sobrantes):
+    """Modo terminal: configura Kivy y corre el script del usuario."""
+    # Evita que Kivy interprete los argumentos que son para la app
+    os.environ["KIVY_NO_ARGS"] = "1"
+
+    # 2. La app ve su propio nombre y sus propios argumentos
+    sys.argv = [ruta_script] + sobrantes
+
+    # La carpeta de la app debe estar lista antes de importar Kivy
+    carpeta = os.path.dirname(ruta_script)
+    os.chdir(carpeta)
+    sys.path.insert(0, carpeta)
+
+    # Si la app también tiene "import celular", debe recibir este mismo módulo
+    # para no activar el celular dos veces
+    _estado["desde_terminal"] = True
+    sys.modules["celular"] = sys.modules[__name__]
+
+    configurar_kivy(opciones)
+    enganchar_arranque()
 
     # 5. Correr la app como si se hubiera ejecutado directamente
     runpy.run_path(ruta_script, run_name="__main__")
@@ -542,11 +584,8 @@ def cerrar_proceso(proceso):
         proceso.wait()
 
 
-def supervisar(argumentos, ruta_script):
+def supervisar(comando, ruta_script, entorno=None):
     """Lanza la app como subproceso y la reinicia cuando cambia el código."""
-    comando = [sys.executable, os.path.abspath(__file__)]
-    comando += [a for a in argumentos if a != "--recargar"]
-
     proyecto = os.path.dirname(os.path.abspath(__file__))
     carpetas = [proyecto]
     carpeta_app = os.path.dirname(ruta_script)
@@ -559,7 +598,7 @@ def supervisar(argumentos, ruta_script):
     try:
         while True:
             foto = tomar_foto_archivos(carpetas)
-            proceso = subprocess.Popen(comando)
+            proceso = subprocess.Popen(comando, env=entorno)
             avisado = False
             # Esperar hasta que algo cambie
             while tomar_foto_archivos(carpetas) == foto:
@@ -581,6 +620,40 @@ def supervisar(argumentos, ruta_script):
 
 
 # ---------------------------------------------------------------------------
+# Modo "import celular" (para correr la app con el botón ▶)
+# ---------------------------------------------------------------------------
+
+def en_telefono_real():
+    """En un celular de verdad (Android o iOS) no hay que simular nada."""
+    return "ANDROID_ARGUMENT" in os.environ or sys.platform == "ios"
+
+
+def usar(modelo="android", escala=1.0, horizontal=False, sin_barras=False, recargar=False):
+    """Cambia las opciones del celular. Llamar justo después de "import celular".
+
+    Si la app se abrió con "python celular.py ...", mandan las opciones de la
+    terminal y esta función no hace nada.
+    """
+    if _estado["desde_terminal"] or en_telefono_real():
+        return
+    if modelo not in MODELOS:
+        raise ValueError(f"Modelo desconocido: {modelo!r}. Usa uno de: {', '.join(sorted(MODELOS))}")
+    if not 0.2 <= escala <= 4:
+        raise ValueError("La escala debe estar entre 0.2 y 4")
+
+    # El subproceso lleva CELULAR_HIJO para no volver a supervisarse
+    if recargar and os.environ.get("CELULAR_HIJO") != "1":
+        ruta = os.path.abspath(_ARGUMENTOS_ORIGINALES[0])
+        entorno = dict(_ENTORNO_ORIGINAL, CELULAR_HIJO="1")
+        supervisar([sys.executable, ruta] + _ARGUMENTOS_ORIGINALES[1:], ruta, entorno)
+        sys.exit(0)
+
+    opciones = argparse.Namespace(
+        modelo=modelo, escala=escala, horizontal=horizontal, sin_barras=sin_barras
+    )
+    configurar_kivy(opciones)
+    enganchar_arranque()
+
 
 def main():
     # Evita que un carácter raro haga tronar la terminal de Windows
@@ -593,10 +666,17 @@ def main():
     ruta_script = buscar_script(script)
 
     if opciones.recargar:
-        supervisar(argumentos, ruta_script)
+        comando = [sys.executable, os.path.abspath(__file__)]
+        comando += [a for a in argumentos if a != "--recargar"]
+        supervisar(comando, ruta_script)
     else:
         ejecutar_app(opciones, ruta_script, sobrantes)
 
 
 if __name__ == "__main__":
     main()
+elif not en_telefono_real():
+    # Alguien hizo "import celular": se activa con las opciones por defecto
+    if "kivy.core.window" in sys.modules:
+        print('[celular] Pon "import celular" ANTES de los imports de Kivy.')
+    usar()

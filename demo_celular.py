@@ -1,5 +1,7 @@
 """App sencilla para probar el celular virtual (celular.py)."""
 
+import celular  # abre la app dentro del celular (va antes de Kivy)
+
 from kivy.app import App
 from kivy.core.window import Window
 from kivy.metrics import dp, sp
