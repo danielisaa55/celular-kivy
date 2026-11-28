@@ -1,0 +1,37 @@
+# 📱 Celular virtual para Kivy
+
+Prueba tus apps de Kivy en la PC dentro de un teléfono dibujado, sin emulador y sin celular físico.
+
+## Requisitos
+
+Python 3 y Kivy (probado en Windows con Python 3.13 y Kivy 2.3.2). Sin más dependencias.
+
+    pip install kivy
+
+## Uso
+
+    python celular.py demo_celular.py
+    python celular.py main.py --modelo iphone
+    python celular.py main.py --escala 0.8      # si no cabe en el monitor
+    python celular.py main.py --horizontal
+    python celular.py main.py --sin-barras      # app a pantalla completa
+    python celular.py main.py --recargar        # recarga automática al guardar
+
+Los argumentos que `celular.py` no reconozca se pasan a tu app.
+
+| Modelo | Pantalla (dp) |
+|---|---|
+| `android` | 360 x 780 |
+| `pixel` | 412 x 915 |
+| `iphone` | 390 x 844 |
+| `chico` | 360 x 640 |
+
+## Usarlo como skill de Claude Code
+
+Clona este repositorio en `~/.claude/skills/celular-kivy`.
+
+## Límites
+
+- Los `Popup` y `ModalView` se abren sobre toda la ventana, no dentro del celular.
+- El código que use `Window.width` o `Window.height` toma la ventana completa.
+- No simula el teclado en pantalla, los gestos ni el rendimiento real.
